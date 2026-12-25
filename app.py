@@ -1,4 +1,4 @@
-"""OfferShield AI — Recruitment Fraud Risk & Document Intelligence App."""
+"""OfferShield AI — Free-Tier Ready Recruitment Fraud Risk & Document Intelligence App."""
 
 from __future__ import annotations
 
@@ -12,9 +12,11 @@ from dotenv import load_dotenv
 from src.extractor import ExtractedDocument, extract_from_text, extract_uploaded_file
 from src.heuristics import run_heuristics
 from src.llm_engine import (
-    DEFAULT_GEMINI_MODEL,
-    DEFAULT_GROQ_TEXT_MODEL,
-    DEFAULT_GROQ_VISION_MODEL,
+    GEMINI_FREE_MODELS,
+    GROQ_FREE_TEXT_MODELS,
+    GROQ_FREE_VISION_MODELS,
+    analyze_auto_free_tier,
+    analyze_offline_heuristics,
     analyze_with_gemini,
     analyze_with_groq,
     merge_dual_reports,
@@ -26,7 +28,7 @@ load_dotenv()
 SAMPLES_DIR = Path(__file__).parent / "samples"
 
 st.set_page_config(
-    page_title="OfferShield AI — Job Offer Risk Analyzer",
+    page_title="OfferShield AI — Free-Tier Job Offer Risk Analyzer",
     page_icon="🛡️",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -98,7 +100,7 @@ def _report_to_markdown(report: OfferAnalysisReport) -> str:
         f"- **Document Type:** {report.document_type}",
         f"- **Observed Risk Score:** {report.risk_score}/100",
         f"- **Risk Classification:** {report.risk_level.value}",
-        f"- **Independent Verification Required:** Yes",
+        "- **Independent Verification Required:** Yes",
         f"- **Engine:** {report.provider_used}",
         "",
         "## Executive Summary",
@@ -141,40 +143,72 @@ def _load_sample(filename: str) -> str:
     return path.read_text(encoding="utf-8") if path.exists() else ""
 
 
-# ---------- Sidebar Configuration ----------
+# ---------- Sidebar Configuration (Optimized for Free API Keys) ----------
 with st.sidebar:
     st.title("🛡️ OfferShield AI")
-    st.caption("Explainable Recruitment Fraud Risk Screening for Freshers")
+    st.caption("Built for Free Gemini / Groq API Keys")
 
-    provider = st.radio(
-        "AI Analysis Engine",
+    mode = st.radio(
+        "Analysis Mode",
         options=[
-            "Gemini (Multimodal + Structured JSON)",
-            "Groq (Ultra-Fast LLM + OCR)",
-            "Dual-Model Cross-Check (Gemini + Groq)",
+            "Auto Free-Tier (Recommended)",
+            "Gemini Free Tier Only",
+            "Groq Free Tier Only",
+            "Dual-Model Cross-Check (Uses Both Keys)",
+            "Offline Heuristics Only (No Key Needed)",
         ],
         index=0,
-        help="Gemini inspects PDFs & screenshots directly; Groq runs ultra-fast Llama analysis; Dual-Model cross-checks both.",
+        help=(
+            "Auto Free-Tier uses whichever free key you provide, automatically switches to lighter "
+            "free models on rate limits, and falls back to offline heuristics if quota is exhausted."
+        ),
     )
 
-    st.subheader("API Keys")
+    st.subheader("Free API Keys (Enter Any One or Both)")
     gemini_key = st.text_input(
-        "Gemini API Key",
+        "Gemini Free API Key",
         value=os.getenv("GEMINI_API_KEY", ""),
         type="password",
-        help="Loaded from GEMINI_API_KEY in .env if set.",
+        placeholder="AIza...",
+        help="Get a free key at aistudio.google.com/apikey",
     )
     groq_key = st.text_input(
-        "Groq API Key",
+        "Groq Free API Key",
         value=os.getenv("GROQ_API_KEY", ""),
         type="password",
-        help="Loaded from GROQ_API_KEY in .env if set.",
+        placeholder="gsk_...",
+        help="Get a free key at console.groq.com/keys",
     )
 
-    with st.expander("Model Settings", expanded=False):
-        gemini_model = st.text_input("Gemini Model", value=DEFAULT_GEMINI_MODEL)
-        groq_text_model = st.text_input("Groq Text Model", value=DEFAULT_GROQ_TEXT_MODEL)
-        groq_vision_model = st.text_input("Groq Vision Model", value=DEFAULT_GROQ_VISION_MODEL)
+    # Live key status badge so users know they can run immediately
+    active_keys = []
+    if gemini_key.strip():
+        active_keys.append("Gemini")
+    if groq_key.strip():
+        active_keys.append("Groq")
+    if active_keys:
+        st.success(f"Ready with free key: **{' + '.join(active_keys)}**")
+    else:
+        st.info("No key entered yet — you can still run **Offline Heuristics** or paste a free Gemini/Groq key.")
+
+    with st.expander("Free-Tier Model Settings", expanded=False):
+        gemini_model = st.selectbox(
+            "Primary Gemini Free Model",
+            options=GEMINI_FREE_MODELS,
+            index=0,
+            help="Automatically falls back to lighter Gemini models if 429 rate-limited.",
+        )
+        groq_text_model = st.selectbox(
+            "Primary Groq Free Text Model",
+            options=GROQ_FREE_TEXT_MODELS,
+            index=0,
+            help="llama-3.1-8b-instant has the highest free-tier TPM quota.",
+        )
+        groq_vision_model = st.selectbox(
+            "Groq Free Vision Model (Screenshots)",
+            options=GROQ_FREE_VISION_MODELS,
+            index=0,
+        )
 
     st.subheader("Quick Demo Samples")
     col_s1, col_s2 = st.columns(2)
@@ -186,9 +220,9 @@ with st.sidebar:
         st.session_state["sample_loaded"] = "Low-Indicator Offer Letter"
 
     st.markdown("---")
-    st.info(
-        "**Core Principle:** OfferShield AI never declares an offer *legitimate*. "
-        "It surfaces risk indicators and guides independent human verification."
+    st.caption(
+        "Need free keys? [Google AI Studio (Gemini)](https://aistudio.google.com/apikey) · "
+        "[Groq Console](https://console.groq.com/keys)"
     )
 
 
@@ -206,7 +240,9 @@ st.markdown(
 )
 
 # ---------- Input Section ----------
-tab_upload, tab_paste = st.tabs(["📎 Upload File (PDF / Screenshot / EML / TXT)", "📋 Paste Email or Message"])
+tab_upload, tab_paste = st.tabs(
+    ["📎 Upload File (PDF / Screenshot / EML / TXT)", "📋 Paste Email or Message"]
+)
 
 extracted_doc: ExtractedDocument | None = None
 
@@ -243,13 +279,25 @@ if analyze_clicked:
             extracted_doc.extracted_text, extracted_doc.email_headers
         )
         try:
-            with st.spinner("Running hybrid heuristic + AI document risk analysis..."):
+            with st.spinner("Analyzing with free-tier friendly hybrid pipeline..."):
                 dual_comparison = None
-                if provider.startswith("Gemini"):
+                fallback_note = None
+
+                if mode.startswith("Auto Free-Tier"):
+                    report, fallback_note = analyze_auto_free_tier(
+                        extracted_doc,
+                        heuristics_out,
+                        gemini_key=gemini_key,
+                        groq_key=groq_key,
+                        gemini_model=gemini_model,
+                        groq_text_model=groq_text_model,
+                        groq_vision_model=groq_vision_model,
+                    )
+                elif mode.startswith("Gemini"):
                     report = analyze_with_gemini(
                         extracted_doc, heuristics_out, gemini_key, model=gemini_model
                     )
-                elif provider.startswith("Groq"):
+                elif mode.startswith("Groq"):
                     report = analyze_with_groq(
                         extracted_doc,
                         heuristics_out,
@@ -257,7 +305,7 @@ if analyze_clicked:
                         text_model=groq_text_model,
                         vision_model=groq_vision_model,
                     )
-                else:
+                elif mode.startswith("Dual-Model"):
                     g_rep = analyze_with_gemini(
                         extracted_doc, heuristics_out, gemini_key, model=gemini_model
                     )
@@ -269,19 +317,37 @@ if analyze_clicked:
                         vision_model=groq_vision_model,
                     )
                     report, dual_comparison = merge_dual_reports(g_rep, q_rep)
+                else:
+                    report = analyze_offline_heuristics(extracted_doc, heuristics_out)
 
                 st.session_state["latest_report"] = report
                 st.session_state["latest_doc"] = extracted_doc
-                st.session_state["latest_heuristics"] = heuristics_out
                 st.session_state["dual_comparison"] = dual_comparison
+                st.session_state["fallback_note"] = fallback_note
         except Exception as exc:
-            st.error(f"Analysis failed: {exc}")
+            # Even on unexpected free-tier errors, offer instant offline heuristic results
+            st.warning(
+                f"API call hit an error ({exc}). Showing offline heuristic screening below — "
+                "you can retry in 30–60 seconds or switch to Auto Free-Tier mode."
+            )
+            st.session_state["latest_report"] = analyze_offline_heuristics(
+                extracted_doc,
+                heuristics_out,
+                reason="Offline Heuristic Fallback (API Rate Limit / Error)",
+            )
+            st.session_state["latest_doc"] = extracted_doc
+            st.session_state["dual_comparison"] = None
+            st.session_state["fallback_note"] = None
 
 # ---------- Results Dashboard ----------
 if "latest_report" in st.session_state:
     report: OfferAnalysisReport = st.session_state["latest_report"]
     doc_used: ExtractedDocument = st.session_state["latest_doc"]
     dual_comp = st.session_state.get("dual_comparison")
+    fallback_note = st.session_state.get("fallback_note")
+
+    if fallback_note:
+        st.info(f"ℹ️ {fallback_note}")
 
     banner_cls = _risk_banner_class(report.risk_level)
     st.markdown(
@@ -299,6 +365,8 @@ if "latest_report" in st.session_state:
     m2.metric("Risk Indicators Found", len(report.risk_indicators))
     m3.metric("Heuristic Pre-Scan Hits", len(report.heuristic_signals))
     m4.metric("Verification Steps", len(report.verification_steps))
+
+    st.caption(f"Engine used: **{report.provider_used}**")
 
     if dual_comp:
         st.caption(

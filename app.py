@@ -71,6 +71,17 @@ CUSTOM_CSS = """
 st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
 
 
+def _get_server_secret(key_name: str) -> str:
+    """Read an API key server-side from .env or Streamlit Secrets without exposing it to the UI."""
+    val = os.getenv(key_name, "").strip()
+    if val:
+        return val
+    try:
+        return str(st.secrets.get(key_name, "")).strip()
+    except Exception:
+        return ""
+
+
 def _severity_badge(sev: Severity | str) -> str:
     val = sev.value if isinstance(sev, Severity) else str(sev)
     cls = {
@@ -143,7 +154,11 @@ def _load_sample(filename: str) -> str:
     return path.read_text(encoding="utf-8") if path.exists() else ""
 
 
-# ---------- Sidebar Configuration (Optimized for Free API Keys) ----------
+# Server-side keys (never sent to browser inputs or exposed via eye icon)
+_server_gemini_key = _get_server_secret("GEMINI_API_KEY")
+_server_groq_key = _get_server_secret("GROQ_API_KEY")
+
+# ---------- Sidebar Configuration (Keys Kept Private Server-Side) ----------
 with st.sidebar:
     st.title("🛡️ OfferShield AI")
     st.caption("Built for Free Gemini / Groq API Keys")
@@ -159,37 +174,45 @@ with st.sidebar:
         ],
         index=0,
         help=(
-            "Auto Free-Tier uses whichever free key you provide, automatically switches to lighter "
+            "Auto Free-Tier uses whichever free key is configured, automatically switches to lighter "
             "free models on rate limits, and falls back to offline heuristics if quota is exhausted."
         ),
     )
 
-    st.subheader("Free API Keys (Enter Any One or Both)")
-    gemini_key = st.text_input(
+    st.subheader("Free API Keys (Enter Your Own)")
+    user_gemini_key = st.text_input(
         "Gemini Free API Key",
-        value=os.getenv("GEMINI_API_KEY", ""),
+        value="",
         type="password",
-        placeholder="AIza...",
-        help="Get a free key at aistudio.google.com/apikey",
+        placeholder="Paste your AIza... key (optional if set on server)",
+        help="Get a free key at aistudio.google.com/apikey. Keys from .env/Secrets are never shown here.",
     )
-    groq_key = st.text_input(
+    user_groq_key = st.text_input(
         "Groq Free API Key",
-        value=os.getenv("GROQ_API_KEY", ""),
+        value="",
         type="password",
-        placeholder="gsk_...",
-        help="Get a free key at console.groq.com/keys",
+        placeholder="Paste your gsk_... key (optional if set on server)",
+        help="Get a free key at console.groq.com/keys. Keys from .env/Secrets are never shown here.",
     )
 
-    # Live key status badge so users know they can run immediately
-    active_keys = []
-    if gemini_key.strip():
-        active_keys.append("Gemini")
-    if groq_key.strip():
-        active_keys.append("Groq")
-    if active_keys:
-        st.success(f"Ready with free key: **{' + '.join(active_keys)}**")
+    # Use user-entered key first; otherwise silently use hidden server-side key
+    gemini_key = user_gemini_key.strip() or _server_gemini_key
+    groq_key = user_groq_key.strip() or _server_groq_key
+
+    active_sources = []
+    if user_gemini_key.strip():
+        active_sources.append("Gemini (Your Key)")
+    elif _server_gemini_key:
+        active_sources.append("Gemini (Hidden Server Key)")
+    if user_groq_key.strip():
+        active_sources.append("Groq (Your Key)")
+    elif _server_groq_key:
+        active_sources.append("Groq (Hidden Server Key)")
+
+    if active_sources:
+        st.success(f"Ready: **{' + '.join(active_sources)}**")
     else:
-        st.info("No key entered yet — you can still run **Offline Heuristics** or paste a free Gemini/Groq key.")
+        st.info("No key entered yet — paste a free Gemini/Groq key above or use **Offline Heuristics**.")
 
     with st.expander("Free-Tier Model Settings", expanded=False):
         gemini_model = st.selectbox(
@@ -325,7 +348,6 @@ if analyze_clicked:
                 st.session_state["dual_comparison"] = dual_comparison
                 st.session_state["fallback_note"] = fallback_note
         except Exception as exc:
-            # Even on unexpected free-tier errors, offer instant offline heuristic results
             st.warning(
                 f"API call hit an error ({exc}). Showing offline heuristic screening below — "
                 "you can retry in 30–60 seconds or switch to Auto Free-Tier mode."

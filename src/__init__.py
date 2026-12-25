@@ -1,0 +1,1 @@
+"""OfferShield AI core package."""
